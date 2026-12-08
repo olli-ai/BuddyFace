@@ -27,6 +27,7 @@
 #include "face_directive.h"
 #endif
 #include "board_pins.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -812,7 +813,16 @@ static void run_setup(void)
     setup_ui_set(SETUP_UI_WAITING);   /* and on the glass, for whoever is holding it */
     for (;;) {
         char *msg = NULL;
-        xQueueReceive(s_ble_msgs, &msg, portMAX_DELAY);
+        /* Every 2 s with nothing from the app, print the serial as a line of its own.
+         * The setup page reads it over a USB cable (Web Serial) to find a kit whose
+         * sticker is gone. It repeats because on the S3's built-in USB opening the
+         * port does not reset the board: the boot log is long gone by then. printf,
+         * not ESP_LOGI, so a quieter log level cannot drop it. Same line, same prefix,
+         * in every STEM firmware. */
+        if (xQueueReceive(s_ble_msgs, &msg, pdMS_TO_TICKS(2000)) != pdTRUE) {
+            printf("BUDDY_SERIAL=%s\n", prov_serial());
+            continue;
+        }
         bool done = handle_setup_message(msg);
         free(msg);
         if (done) break;
