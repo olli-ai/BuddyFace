@@ -86,3 +86,9 @@ CONFIG_LV_MEM_SIZE_KILOBYTES=32
 # Only the starting point: the volume is adjustable at runtime and kept in NVS,
 # and a kit that already has a stored volume ignores this.
 CONFIG_BUDDY_SPEAKER_VOLUME=100
+
+# The kit's USB-C port is the S3's built-in USB-Serial-JTAG, and the setup page reads the
+# `BUDDY_SERIAL=` line from it over Web Serial (see main/net.c run_setup). It is the IDF
+# default for the S3 already; written down so a change of default cannot silently take
+# the console off the only port a user can plug into.
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
