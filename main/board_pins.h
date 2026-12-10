@@ -31,16 +31,13 @@
 
 /* How far the face is turned on the glass, degrees, positive clockwise.
  *
- * **0 since 2026-11-05: the face is not turned.** It was -48 for two days, to correct
- * an enclosure that holds the panel at an angle. The kit draws level again now.
+ * **This is only the DEFAULT** -- the angle a kit uses until the website stores one on
+ * it (face_rot.h). A stored angle always wins, and erasing the kit's setup erases it.
  *
- * At 0 every turning path compiles out and the screens are the ones that were there
- * before any of this: the status pill, the clock and the setup screen go back to their
- * flex columns, turned.c compiles to nothing at all, and face_view.c skips the pass
- * that resolves an angle into the body's pixels. So this line is the whole switch --
- * nothing else has to change to turn it off, and nothing else has to change to turn it
- * back on. That is deliberate, and it is why the machinery is still here rather than
- * deleted: the enclosure is the thing that decides, and it can decide again.
+ * **-155 since 2026-12-10 (user's call):** the BuddyFace case holds the GC9A01 turned,
+ * and -155 is the angle the website's rotation slider settled on for it, read by eye
+ * on the glass. History: -48 for two days from 2026-11-03 for an earlier case, then 0
+ * from 2026-11-05 until this.
  *
  * What the machinery does when the number is not 0, kept because it is the part that is
  * expensive to work out twice:
@@ -70,7 +67,7 @@
  * short, -45 was close, and it settled at -48 on 2026-11-03. Anyone putting a number
  * back here should say where it came from -- nothing else in the firmware changes,
  * because the cost does not depend on the angle. */
-#define BOARD_FACE_ROT_DEG    0
+#define BOARD_FACE_ROT_DEG    -155
 
 /* ---- GC9A01 1.28" round TFT, SPI (FPC DS501/DS502) ------------------------ */
 /* R501 and R502 are drawn as 22 R and fitted as 100 R (measured 2026-10-28).
