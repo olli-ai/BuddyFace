@@ -13,6 +13,17 @@
 #define MALLOC_CAP_8BIT     0
 #define MALLOC_CAP_DMA      0
 
+/* Windows has no posix_memalign, and what its own call returns must not go to free(). */
+#ifdef _WIN32
+#include <malloc.h>
+static inline void *heap_caps_aligned_alloc(size_t align, size_t n, uint32_t caps)
+{
+    (void)caps;
+    return _aligned_malloc(n, align < sizeof(void *) ? sizeof(void *) : align);
+}
+static inline void *heap_caps_malloc(size_t n, uint32_t caps) { return heap_caps_aligned_alloc(16, n, caps); }
+static inline void heap_caps_free(void *p) { _aligned_free(p); }
+#else
 static inline void *heap_caps_malloc(size_t n, uint32_t caps) { (void)caps; return malloc(n); }
 static inline void heap_caps_free(void *p) { free(p); }
 static inline void *heap_caps_aligned_alloc(size_t align, size_t n, uint32_t caps)
@@ -22,4 +33,5 @@ static inline void *heap_caps_aligned_alloc(size_t align, size_t n, uint32_t cap
     if (align < sizeof(void *)) align = sizeof(void *);
     return posix_memalign(&p, align, n) ? NULL : p;
 }
+#endif
 static inline size_t heap_caps_get_free_size(uint32_t caps) { (void)caps; return 0; }

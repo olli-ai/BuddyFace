@@ -606,4 +606,26 @@ config BUDDY_LIPSYNC_DEMO
         shapes, so the jaw can be judged without starting a conversation. Off in
         any build that ships.
 
+config BUDDY_NAV
+    bool "Drive mode: directions from the phone (hold BTN2 at power-on)"
+    depends on IDF_TARGET_ESP32S3 && BT_NIMBLE_ENABLED
+    default y
+    help
+        Hold BTN2 while switching the kit on and it comes up as a driving display:
+        the next turn, the distance and the street, sent over Bluetooth by the Buddy
+        Nav phone app, which reads them off Google Maps. docs/navigation.md is the guide.
+
+        That boot runs nothing else: no face, no Wi-Fi, no voice, no sleep. Switching
+        the kit off and on again brings the Buddy back.
+
+config BUDDY_NAV_LOST_S
+    int "Drive mode: how long a lost phone holds the trip open (s)"
+    depends on BUDDY_NAV
+    range 5 600
+    default 60
+    help
+        When the Bluetooth link drops in the middle of a trip the screen says so and
+        stops showing an arrow. After this long without the phone it goes back to
+        waiting for one.
+
 endmenu

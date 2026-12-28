@@ -58,7 +58,10 @@ else()
     # The S3 kit: GC9A01 on SPI, INMP441 + MAX98357A on one I2S bus, and no touch —
     # so none of the P4's I2C (board_i2c.c, touch.c) either.
     list(APPEND srcs "gc9a01.c" "audio.c")
-    list(APPEND reqs esp_lcd_gc9a01)
+    # Directions from the phone. Laid out for this glass and started by this board's BTN2.
+    list(APPEND srcs "nav.c" "nav_ui.c" "nav_ble.c" "generated/nav_font.c"
+                     "generated/nav_buddy.c")
+    list(APPEND reqs esp_lcd_gc9a01 bt)
     set(pack_name "gallery.bin")
 endif()
 

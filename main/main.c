@@ -49,6 +49,7 @@
 #include "clock_ui.h"
 #include "setup_ui.h"
 #include "mem_report.h"
+#include "nav_ble.h"
 #include "net.h"
 #include "sleep.h"
 #include "audio.h"
@@ -275,6 +276,11 @@ void app_main(void)
     net_boot_reset_check();
 #endif
 
+#if CONFIG_BUDDY_NAV
+    /* Beside BOOT's check and for the same reason: a thumb does not wait for the panel. */
+    const bool nav = nav_ble_wanted();
+#endif
+
     if (panel_start(&s_panel) != ESP_OK) return;
 
     lv_init();
@@ -329,6 +335,14 @@ void app_main(void)
 
     lv_obj_t *scr = lv_display_get_screen_active(disp);
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+#if CONFIG_BUDDY_NAV
+    /* Drive mode is the whole boot: no face, no Wi-Fi, no voice and no idle timer, so
+     * Bluetooth has the memory they would have used and nothing covers the directions. */
+    if (nav) {
+        nav_ble_start(scr);
+        goto run;
+    }
+#endif
 #if CONFIG_BUDDY_SCREEN_FACE
     /* The artwork partition first: a character the child designed lives there, and
      * face_view_create() asks for it while building. Absent, the baked face shows. */
@@ -373,6 +387,9 @@ void app_main(void)
      * timer, and the timer must not start counting while the panel is still coming up. */
     sleep_init();
 
+#if CONFIG_BUDDY_NAV
+run:;
+#endif
     uint32_t report = 0;
     uint32_t lvgl_frames = 0, lvgl_worst = 0;
     uint64_t lvgl_total = 0;
@@ -380,6 +397,9 @@ void app_main(void)
         /* What a frame actually costs, which is the only way to tell an optimisation
          * from a change. lv_timer_handler() is where the face is composited and the
          * panel is fed, so its worst case is the frame budget: 16 ms at 60 fps. */
+#if CONFIG_BUDDY_NAV
+        nav_ble_poll_button();
+#endif
         int64_t t0 = esp_timer_get_time();
         uint32_t wait = lv_timer_handler();
         uint32_t us = (uint32_t)(esp_timer_get_time() - t0);

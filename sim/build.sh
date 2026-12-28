@@ -44,6 +44,7 @@ if [ ! -f sim/lv_conf.h ]; then
   sed -e '0,/#if 0/s//#if 1/' \
       -e 's/^#define LV_COLOR_DEPTH .*/#define LV_COLOR_DEPTH 16/' \
       -e 's/^#define LV_USE_LOG .*/#define LV_USE_LOG 1/' \
+      -e 's/^#define LV_FONT_MONTSERRAT_\(28\|40\) .*/#define LV_FONT_MONTSERRAT_\1 1/' \
       components/lvgl/lv_conf_template.h > sim/lv_conf.h
   # LVGL's default 64 KB heap is left alone ON PURPOSE. An earlier renderer put a
   # transform on the face container, which makes LVGL draw it through a 240x240

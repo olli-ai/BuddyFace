@@ -16,6 +16,7 @@ measurements and the same dates.
 | [voice.md](voice.md) | The wake word, what leaves the device and when, half duplex on the S3, the talk button, echo cancellation and the microphone slots. |
 | [face.md](face.md) | How the face is baked per panel, catalogue characters, the motion interpreter, expressions chosen by the model, and the skills a program can call. |
 | [idle-and-sleep.md](idle-and-sleep.md) | The clock after three quiet minutes, and why idle no longer ends in deep sleep. |
+| [navigation.md](navigation.md) | Drive mode on the S3: directions from the phone through our Buddy Nav app (Google Maps, Waze), its packets, and trying it without driving. |
 | [gallery.md](gallery.md) | The other build: photographs instead of a face, and how to make a photograph blink and talk. |
 | [p4.md](p4.md) | The Waveshare ESP32-P4 board — its panel, its touch layer, its radio, and setting a kit up by camera. |
 | [measurements.md](measurements.md) | Memory and timing taken on real boards, what only hardware found, what TLS costs, how to repeat a measurement, and the open questions. |
