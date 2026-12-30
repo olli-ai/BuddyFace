@@ -60,8 +60,8 @@ else()
     list(APPEND srcs "gc9a01.c" "audio.c")
     # Directions from the phone. Laid out for this glass and started by this board's BTN2.
     list(APPEND srcs "nav.c" "nav_ui.c" "nav_ble.c" "generated/nav_font.c"
-                     "generated/nav_buddy.c")
-    list(APPEND reqs esp_lcd_gc9a01 bt)
+                     "generated/nav_buddy.c" "nav_turn.c" "nav_say.c" "nav_clip.c" "nav_voice.c")
+    list(APPEND reqs esp_lcd_gc9a01 bt esp_coex)
     set(pack_name "gallery.bin")
 endif()
 
@@ -69,12 +69,15 @@ endif()
 # Only the gallery build needs photos; the face carries its art in face_assets.c.
 set(pack "${CMAKE_CURRENT_LIST_DIR}/../gallery/${pack_name}")
 set(embed "")
+if(CONFIG_BUDDY_NAV_SPEAK)
+    list(APPEND embed "generated/nav_voice.bin")
+endif()
 if(CONFIG_BUDDY_SCREEN_GALLERY)
     if(NOT EXISTS "${pack}")
         message(FATAL_ERROR "gallery/${pack_name} does not exist. Put photos in gallery/ and run "
                             "tools/bake_gallery.ps1 (with -Side 720 for the ESP32-P4 board).")
     endif()
-    set(embed "${pack}")
+    list(APPEND embed "${pack}")
 endif()
 
 idf_component_register(

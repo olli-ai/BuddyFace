@@ -30,6 +30,12 @@
 /** Bring up both directions. Safe to call once; returns false if either fails. */
 bool audio_start(void);
 
+#if !CONFIG_IDF_TARGET_ESP32P4
+/** The speaker alone, for drive mode: the microphone stays off. audio_start() may still
+ *  follow. */
+bool audio_start_speaker(void);
+#endif
+
 /** Fill `samples` with mono 16-bit PCM from the microphone. Blocks until full.
  *  Returns how many samples were actually read. */
 size_t audio_read(int16_t *samples, size_t count);

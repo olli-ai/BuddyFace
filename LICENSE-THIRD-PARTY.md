@@ -18,7 +18,7 @@ only so nobody has to guess.
 | `esp_codec_dev` | 1.5.11 | Apache-2.0 | <https://github.com/espressif/esp-adf> |
 | `esp_hosted` | 1.4.7 | Apache-2.0 | <https://github.com/espressif/esp-hosted-mcu> |
 | `esp_wifi_remote` | 0.14.5 | Apache-2.0 | <https://github.com/espressif/esp-wifi-remote> |
-| `esp_websocket_client` | 1.8.0 | Apache-2.0 | <https://github.com/espressif/esp-protocols> |
+| `esp_websocket_client` | 1.8.0, changed here: `memory_caps` | Apache-2.0 | <https://github.com/espressif/esp-protocols> |
 | `esp-dsp` | 1.6.0 | Apache-2.0 | <https://github.com/espressif/esp-dsp> |
 | `dl_fft` | 0.6.0 | MIT (declared in its `idf_component.yml`) | <https://github.com/espressif/esp-dl> |
 | `esp-sr` | 2.4.7 | **Espressif MIT** | <https://github.com/espressif/esp-sr> |
@@ -27,6 +27,15 @@ only so nobody has to guess.
 `esp_hosted` also carries `protobuf-c` (BSD-2-Clause, `components/esp_hosted/common/protobuf-c/LICENSE`),
 and `esp_codec_dev` carries a Microsemi ZL38063 driver under its own licence
 (`components/esp_codec_dev/device/zl38063/LICENSE.txt`).
+
+## The voice of drive mode
+
+The phrases in `main/generated/nav_voice.bin` were synthesised with the Piper voice
+`vi_VN-vais1000-medium` (<https://huggingface.co/rhasspy/piper-voices>), trained on
+[VAIS-1000](https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus),
+a Vietnamese speech synthesis corpus by VAIS, licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes made: resampled to 16 kHz,
+trimmed, levelled and compressed. Keep this credit when you pass the firmware on.
 
 ## The two Espressif-only licences
 

@@ -65,6 +65,7 @@ static const char *TAG = "nav";
 #define FAR_Y      72
 #define WHAT_Y     92
 #define WHAT_W     134
+#define RING_W     5
 
 /* ---- text blocks ----------------------------------------------------------- */
 
@@ -77,7 +78,8 @@ typedef struct {
     int32_t x;                           /* set once */
 } block_t;
 
-static lv_obj_t *s_box;
+static lv_obj_t *s_box, *s_ring;
+static bool s_ready;                     /* to be talked to */
 static block_t s_dist, s_street, s_note, s_foot;
 static block_t s_speed = { .x = SPEED_X }, s_unit = { .x = SPEED_X }, s_limit_no = { .x = LIMIT_X };
 static block_t s_far, s_what;
@@ -451,6 +453,13 @@ void nav_ui_create(lv_obj_t *scr)
     turned_create(&s_far.t,      s_box, WHAT_W, lv_font_get_line_height(STREET_FONT), 0);
     turned_create(&s_what.t,     s_box, WHAT_W, lv_font_get_line_height(FOOT_FONT), 0);
 
+    s_ring = lv_obj_create(s_box);
+    lv_obj_remove_style_all(s_ring);
+    lv_obj_set_size(s_ring, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_radius(s_ring, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(s_ring, RING_W, 0);
+    lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+
     const size_t need = (size_t)lv_draw_buf_width_to_stride(ARROW_PX, LV_COLOR_FORMAT_ARGB8888) * ARROW_PX;
     s_px = heap_caps_aligned_alloc(64, (need + 63) & ~(size_t)63, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_px) { ESP_LOGW(TAG, "no PSRAM for the picture; words only"); return; }
@@ -460,6 +469,17 @@ void nav_ui_create(lv_obj_t *scr)
     int32_t x, y;
     turned_point(0, ARROW_Y, &x, &y);
     lv_obj_align(s_arrow, LV_ALIGN_CENTER, x, y);
+}
+
+void nav_ui_talk(bool ready, uint32_t ring)
+{
+    static uint32_t was;
+    s_ready = ready;
+    if (!s_ring || ring == was) return;
+    was = ring;
+    if (!ring) { lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_set_style_border_color(s_ring, lv_color_hex(ring), 0);
+    lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void words(const char *big, const char *street, uint32_t street_rgb,
@@ -567,7 +587,7 @@ void nav_ui_draw(const nav_t *n)
         if (n->linked) lv_snprintf(text, sizeof(text), "Phone connected\n%s",
                                    n->buddy ? "Open Waze or Maps" : "");
         else lv_snprintf(text, sizeof(text), "Open Buddy Nav\n%s", prov_serial());
-        words("", text, WHITE, "Drive mode", WHITE);
+        words("", text, WHITE, s_ready ? "Say \"Jarvis\"" : "Drive mode", WHITE);
         break;
     case NAV_ROUTE:
         draw_route(n);

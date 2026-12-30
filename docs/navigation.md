@@ -36,11 +36,34 @@ must therefore stay on with Waze in front.
 | An arrow, a distance, a street | The next turn. Amber from 100 m. Below: arrival time, and distance left when there is room. |
 | A large number, km/h, a red ring with a number | Waze: the speed, red when over the limit, and the limit. `--`: Waze shows no speed (standing still, or no GPS). No ring: Waze shows no limit. |
 | A road sign, and words below | What Waze warns of, and how far. An exclamation mark is a warning the app has no picture for: read the words. |
+| A coloured ring round the edge | A conversation with the Buddy, [below](#talk-to-the-buddy). |
 | Open Waze again on the phone | Waze is no longer on the phone's screen, so nothing can be read. |
 | A ring in place of the arrow | The arrow for this turn has not arrived. Not a direction. |
 | Phone disconnected | The link dropped during a trip. No arrow is shown, because the last one is out of date. After `CONFIG_BUDDY_NAV_LOST_S` (60 s) it goes back to waiting. |
 
-Drive mode is a boot of its own: no face, Wi-Fi, voice or sleep runs in it. The protocol has no pairing, so while no phone is connected anyone in range could connect and send directions. Whatever the phone sends is never written to the log.
+## What it says
+
+Short Vietnamese phrases, recorded beforehand and stored in the firmware (`CONFIG_BUDDY_NAV_SPEAK`, on unless turned off). Nothing is fetched while driving, and street names are not read out. The volume is the kit's own.
+
+| When | It says |
+| --- | --- |
+| A phone running Buddy Nav connects | "Đã kết nối điện thoại." |
+| 1 km before a turn, if it was farther off when first seen | "Còn một ki lô mét, rẽ trái." |
+| 350 m before a turn, or nearer | "Còn ba trăm mét, rẽ trái." |
+| 60 m before a turn, or nearer | "Rẽ trái." |
+| Waze warns of something | "Phía trước ba trăm mét, có camera." Once each. |
+| Two seconds at 3 km/h or more over Waze's limit | "Bạn đang chạy quá tốc độ." Again each minute it goes on. |
+| The phone has been gone for 3 seconds during a trip | "Mất kết nối điện thoại." |
+
+Which way to turn comes from the words the phone sends or, failing those, from the shape of the arrow (`main/nav_turn.c`). When neither is clear it says "Đến chỗ rẽ" (you are at the turn) and names no side. When the phone does not say how far the turn is, it says once what comes next ("Tiếp theo, rẽ phải"), and nothing if it does not know the side either. Google Maps and Waze speak on the phone as well; mute one of the two.
+
+## Talk to the Buddy
+
+`CONFIG_BUDDY_NAV_TALK`, on unless turned off. The kit joins the one network it was set up on, if that is in range. In a car this has to be the phone's hotspot: give the hotspot the name and password of that network, or run the kit's setup again on the hotspot. Without the network the directions and the spoken phrases work as before.
+
+Once it is ready, `Say "Jarvis"` appears at the foot of the waiting screen. Say it, or press BTN2 briefly; a 3 second hold still leaves drive mode. The colour of the ring round the edge says what is going on: grey connecting, green listening, amber thinking, blue speaking, red an error. A direction comes first: the Buddy stops at its next pause, or after about a second without one, and says the rest once the direction is out. The microphone is not listened to meanwhile.
+
+Drive mode is a boot of its own: no face, broker connection or sleep runs in it, and Wi-Fi only for the conversation. The protocol has no pairing, so while no phone is connected anyone in range could connect and send directions. Whatever the phone sends is never written to the log.
 
 **Buddy Nav only.** The kit disconnects any other app that writes to it, since there is one connection to have. There is no iPhone app.
 
@@ -48,7 +71,7 @@ Drive mode is a boot of its own: no face, Wi-Fi, voice or sleep runs in it. The 
 
 | What | Command | Needs |
 | --- | --- | --- |
-| The packet rules, and the trip below through them | `bash tools/nav_check.sh` | a C compiler |
+| The packet rules, what is said and when, and the trip below through them | `bash tools/nav_check.sh` | a C compiler |
 | Every screen, as pictures | `bash sim/build.sh sim/frames` once, then `FACE_ROT=0 bash sim/nav.sh out/` | a C compiler |
 | A made-up trip over real Bluetooth | `python tools/nav_sim.py` (`--drop` to vanish half-way) | a kit in drive mode, a PC with Bluetooth, `pip install bleak` |
 
@@ -75,4 +98,6 @@ A packet is `AB`, a 16-bit big-endian length of what follows it, `FE` or `FF`, a
 | | 11… | two zero-terminated UTF-8 texts: distance, words. Sent every 2 s; dropped by the kit after 8 s without one |
 | `CA` hello | 5–7 | `00 00 01`, and nothing after it: Buddy Nav, first thing on every connection. Without it (or a `D5`) the other packets are not listened to |
 
-`main/nav.c` takes these apart, `main/nav_ui.c` draws, and `main/nav_ble.c` is the radio.
+`main/nav.c` takes these apart, `main/nav_ui.c` draws, and `main/nav_ble.c` is the radio. `main/nav_say.c` decides what to say and `main/nav_voice.c` plays it.
+
+The phrases are made by `tools/bake_nav_voice.py` with [Piper](https://github.com/rhasspy/piper) and the voice `vi_VN-vais1000-medium`. To change one, edit the list there, run it, and commit `main/generated/nav_voice.bin` and `nav_voice_clips.h`. Credit for the voice: [LICENSE-THIRD-PARTY.md](../LICENSE-THIRD-PARTY.md).

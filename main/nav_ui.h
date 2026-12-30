@@ -20,3 +20,8 @@ void nav_ui_create(lv_obj_t *scr);
 /** Cheap when nothing changed: each block is rasterised only when its own content is
  *  different. */
 void nav_ui_draw(const nav_t *n);
+
+/** The conversation, if there is one to have: `ready` puts the wake word on the waiting
+ *  screen from the next nav_ui_draw(), `ring` is a colour round the edge of the glass, 0
+ *  for none. */
+void nav_ui_talk(bool ready, uint32_t ring);

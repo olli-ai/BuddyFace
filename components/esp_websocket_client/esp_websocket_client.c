@@ -20,6 +20,8 @@
 #include "esp_timer.h"
 #include "esp_tls_crypto.h"
 #include "esp_system.h"
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
 #include <errno.h>
 #include <arpa/inet.h>
 
@@ -84,6 +86,7 @@ typedef struct {
     BaseType_t                  task_core_id;
     const char                 *task_name;
     int                         task_stack;
+    uint32_t                    memory_caps;
     int                         task_prio;
     char                        *uri;
     char                        *host;
@@ -130,6 +133,7 @@ typedef enum {
 struct esp_websocket_client {
     esp_event_loop_handle_t     event_handle;
     TaskHandle_t                task_handle;
+    TaskHandle_t                done_task;      /* suspended for good, for esp_websocket_reap() to free */
     esp_websocket_error_codes_t error_handle;
     esp_transport_list_handle_t transport_list;
     esp_transport_handle_t      transport;
@@ -379,6 +383,7 @@ static esp_err_t esp_websocket_client_set_config(esp_websocket_client_handle_t c
     cfg->task_name = config->task_name;
 
     cfg->task_stack = config->task_stack;
+    cfg->memory_caps = config->memory_caps;
     if (cfg->task_stack == 0) {
         cfg->task_stack = WEBSOCKET_TASK_STACK;
     }
@@ -491,6 +496,19 @@ static esp_err_t esp_websocket_client_destroy_config(esp_websocket_client_handle
     free(client->config);
     client->config = NULL;
     return ESP_OK;
+}
+
+/* BuddyFace addition. A task made with caps cannot free its own stack without starting
+ * another task to do it, which aborts when internal memory is short. So it suspends itself
+ * after STOPPED_BIT and whoever starts or destroys the client next frees it. */
+static void esp_websocket_reap(esp_websocket_client_handle_t client)
+{
+    if (client->done_task) {
+        TaskHandle_t done = client->done_task;
+        client->done_task = NULL;
+        client->task_handle = NULL;
+        vTaskDeleteWithCaps(done);
+    }
 }
 
 static void destroy_and_free_resources(esp_websocket_client_handle_t client)
@@ -895,11 +913,12 @@ esp_websocket_client_handle_t esp_websocket_client_init(const esp_websocket_clie
     client->errormsg_buffer = NULL;
     client->errormsg_size = 0;
 #ifndef CONFIG_ESP_WS_CLIENT_ENABLE_DYNAMIC_BUFFER
-    client->rx_buffer = malloc(buffer_size);
+    const uint32_t caps = config->memory_caps ? config->memory_caps : MALLOC_CAP_DEFAULT;
+    client->rx_buffer = heap_caps_malloc(buffer_size, caps);
     ESP_WS_CLIENT_MEM_CHECK(TAG, client->rx_buffer, {
         goto _websocket_init_fail;
     });
-    client->tx_buffer = malloc(buffer_size);
+    client->tx_buffer = heap_caps_malloc(buffer_size, caps);
     ESP_WS_CLIENT_MEM_CHECK(TAG, client->tx_buffer, {
         goto _websocket_init_fail;
     });
@@ -928,6 +947,7 @@ esp_err_t esp_websocket_client_destroy(esp_websocket_client_handle_t client)
         stop_wait_task(client);
     }
 
+    esp_websocket_reap(client);
     destroy_and_free_resources(client);
     return ESP_OK;
 }
@@ -1445,10 +1465,22 @@ static void esp_websocket_client_task(void *pv)
     esp_websocket_client_dispatch_event(client, WEBSOCKET_EVENT_FINISH, NULL, 0);
     esp_transport_close(client->transport);
     client->state = WEBSOCKET_STATE_UNKNOW;
+    const bool with_caps = client->config->memory_caps != 0;
     if (client->selected_for_destroying == true) {
         destroy_and_free_resources(client);
+        if (with_caps) {
+            vTaskDeleteWithCaps(NULL);
+        }
     } else {
+        if (with_caps) {
+            client->done_task = xTaskGetCurrentTaskHandle();
+        }
         xEventGroupSetBits(client->status_bits, STOPPED_BIT);
+        if (with_caps) {
+            for (;;) {
+                vTaskSuspend(NULL);
+            }
+        }
     }
     vTaskDelete(NULL);
 }
@@ -1471,9 +1503,19 @@ esp_err_t esp_websocket_client_start(esp_websocket_client_handle_t client)
         }
     }
 
+    esp_websocket_reap(client);
     xEventGroupClearBits(client->status_bits, STOPPED_BIT | CLOSE_FRAME_SENT_BIT | REQUESTED_STOP_BIT | WAKEUP_BIT);
-    if (xTaskCreatePinnedToCore(esp_websocket_client_task, client->config->task_name ? client->config->task_name : "websocket_task",
-                                client->config->task_stack, client, client->config->task_prio, &client->task_handle, client->config->task_core_id) != pdTRUE) {
+    const char *name = client->config->task_name ? client->config->task_name : "websocket_task";
+    BaseType_t made;
+    if (client->config->memory_caps) {
+        made = xTaskCreatePinnedToCoreWithCaps(esp_websocket_client_task, name, client->config->task_stack, client,
+                                               client->config->task_prio, &client->task_handle, client->config->task_core_id,
+                                               client->config->memory_caps);
+    } else {
+        made = xTaskCreatePinnedToCore(esp_websocket_client_task, name, client->config->task_stack, client,
+                                       client->config->task_prio, &client->task_handle, client->config->task_core_id);
+    }
+    if (made != pdTRUE) {
         ESP_LOGE(TAG, "Error create websocket task");
         xEventGroupSetBits(client->status_bits, STOPPED_BIT);
         return ESP_FAIL;

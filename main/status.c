@@ -11,6 +11,7 @@ static lv_obj_t *s_pill, *s_dot;
 static lv_obj_t *s_text;
 
 void status_set(status_t s) { s_want = s; }
+status_t status_get(void) { return s_want; }
 
 static const struct { const char *text; uint32_t rgb; bool pulse; } k_look[] = {
     [STATUS_NONE]       = { "",            0x000000, false },

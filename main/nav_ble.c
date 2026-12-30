@@ -3,17 +3,22 @@
  * The service is the Nordic UART one, which Buddy Nav looks for: the phone writes
  * to RX. TX belongs to the service, and nothing is ever sent on it. There is no pairing in
  * this protocol, so anyone in range can connect and send directions while no other phone is
- * connected. The kit has nothing to give away in this mode: no Wi-Fi, no account and no
- * microphone are running.
+ * connected. All they reach is the screen and the phrases spoken from it: a conversation
+ * (CONFIG_BUDDY_NAV_TALK) goes over Wi-Fi and takes nothing from here.
  */
 #include "nav_ble.h"
 #include "sdkconfig.h"
 #if CONFIG_BUDDY_NAV
 #include "nav.h"
 #include "nav_ui.h"
+#include "nav_voice.h"
 #include "board_pins.h"
 #include "mem_report.h"
 #include "prov.h"
+#if CONFIG_BUDDY_NAV_TALK
+#include "net.h"
+#include "status.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -54,7 +59,13 @@ typedef struct {
 
 static QueueHandle_t s_events;
 static nav_t *s_nav;
+#if CONFIG_BUDDY_NAV_SPEAK
+static nav_say_t s_say;
+#endif
 static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
+#if CONFIG_BUDDY_NAV_TALK
+static bool s_calm;                      /* asked for on this connection; NimBLE's task only */
+#endif
 
 /* Which kind of boot the last one asked for. RTC memory keeps it through esp_restart()
  * and holds noise after a power cut, hence two unlikely words and the reset reason. */
@@ -86,6 +97,8 @@ bool nav_ble_wanted(void)
     s_driving = true;
     return true;
 }
+
+bool nav_ble_driving(void) { return s_driving; }
 
 /* It restarts while the button is still down, so the change of screen is what tells the
  * thumb to let go. It also means voice.c, which acts on the release, never sees one and
@@ -125,12 +138,30 @@ static void post(ev_kind_t kind)
     xQueueSend(s_events, &e, pdMS_TO_TICKS(500));
 }
 
+#if CONFIG_BUDDY_NAV_TALK
+/* Fewer turns at the radio for Bluetooth, so a conversation's Wi-Fi gets more, and longer
+ * without one before the phone is taken for gone. Asked for once the app has written
+ * something: finding the service first goes quicker at the phone's own pace. */
+static void ask_for_calm(void)
+{
+    const struct ble_gap_upd_params p = {
+        .itvl_min = BLE_GAP_CONN_ITVL_MS(90), .itvl_max = BLE_GAP_CONN_ITVL_MS(120),
+        .latency = 0, .supervision_timeout = BLE_GAP_SUPERVISION_TIMEOUT_MS(10000),
+    };
+    int rc = ble_gap_update_params(s_conn, &p);
+    if (rc) ESP_LOGW(TAG, "connection interval not asked for (rc=%d)", rc);
+}
+#endif
+
 static int on_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     (void)conn; (void)attr; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
     uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
     if (!len) return 0;
+#if CONFIG_BUDDY_NAV_TALK
+    if (!s_calm) { s_calm = true; ask_for_calm(); }
+#endif
     ev_t e = { .kind = EV_WRITE, .data = heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) };
     if (!e.data) return BLE_ATT_ERR_INSUFFICIENT_RES;
     if (ble_hs_mbuf_to_flat(ctxt->om, e.data, len, &e.len) != 0 ||
@@ -163,6 +194,9 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_CONNECT:
         if (ev->connect.status != 0) { advertise(); break; }
         s_conn = ev->connect.conn_handle;
+#if CONFIG_BUDDY_NAV_TALK
+        s_calm = false;
+#endif
         ESP_LOGI(TAG, "phone connected");
         post(EV_UP);
         break;
@@ -172,6 +206,13 @@ static int on_gap(struct ble_gap_event *ev, void *arg)
         post(EV_DOWN);
         advertise();
         break;
+    case BLE_GAP_EVENT_CONN_UPDATE: {
+        struct ble_gap_conn_desc d;
+        if (ble_gap_conn_find(ev->conn_update.conn_handle, &d) == 0)
+            ESP_LOGI(TAG, "connection interval %d ms, gone after %d ms (status %d)",
+                     d.conn_itvl * 5 / 4, d.supervision_timeout * 10, ev->conn_update.status);
+        break;
+    }
     case BLE_GAP_EVENT_ADV_COMPLETE:
         advertise();
         break;
@@ -239,6 +280,20 @@ static void log_kind(const uint8_t *d, size_t len)
                  (unsigned)len, (unsigned)(d[1] << 8 | d[2]) + 3);
 }
 
+#if CONFIG_BUDDY_NAV_TALK
+/* What the conversation is doing, as a ring round the glass: it covers none of the
+ * directions, and is seen without looking at it. */
+static void show_talk(void)
+{
+    static const uint32_t k_ring[] = {
+        [STATUS_CONNECTING] = 0x9e9e9e, [STATUS_LISTENING] = 0x00e676,
+        [STATUS_THINKING] = 0xffc107, [STATUS_SPEAKING] = 0x2196f3, [STATUS_ERROR] = 0xff1744,
+    };
+    const status_t s = status_get();
+    nav_ui_talk(s != STATUS_NONE, s < sizeof(k_ring) / sizeof(k_ring[0]) ? k_ring[s] : 0);
+}
+#endif
+
 static void on_tick(lv_timer_t *t)
 {
     (void)t;
@@ -272,7 +327,17 @@ static void on_tick(lv_timer_t *t)
                                               "Waze not on the screen" };
         ESP_LOGI(TAG, "%s -> %s", k_name[was], k_name[s_nav->phase]);
     }
+#if CONFIG_BUDDY_NAV_TALK
+    show_talk();
+#endif
     nav_ui_draw(s_nav);
+#if CONFIG_BUDDY_NAV_SPEAK
+    nav_phrase_t p;
+    if (nav_say_next(&s_say, s_nav, now, nav_voice_idle(), &p)) {
+        ESP_LOGI(TAG, "saying %d clips", p.count);      /* not which: that is a direction */
+        nav_voice_say(&p);
+    }
+#endif
 }
 
 static esp_err_t radio_start(void)
@@ -301,7 +366,16 @@ void nav_ble_start(lv_obj_t *scr)
     nav_ui_draw(s_nav);
     esp_err_t err = radio_start();
     if (err != ESP_OK) ESP_LOGE(TAG, "Bluetooth did not start: %s", esp_err_to_name(err));
+#if CONFIG_BUDDY_NAV_SPEAK
+    /* After the radio, which needs its memory in one piece. The screen does without. */
+    nav_say_init(&s_say);
+    if (!nav_voice_start()) ESP_LOGE(TAG, "drive mode will not speak");
+#endif
     mem_report("drive mode");
+#if CONFIG_BUDDY_NAV_TALK
+    /* Last: the directions come first in memory too. */
+    net_start_for_drive();
+#endif
     lv_timer_create(on_tick, TICK_MS, NULL);
 }
 

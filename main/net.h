@@ -4,6 +4,10 @@
  *  at each milestone, which is the point of having them here at all. */
 void net_start(void);
 
+/** Drive mode's: the stored network and the conversation, nothing else. No broker, no
+ *  setup, and no network is no error. NVS must be up. */
+void net_start_for_drive(void);
+
 /** Publish `device.sleeping` and wait up to `timeout_ms` for it to leave the device.
  *  Called from the sleep path, where the next thing to happen is the radio powering
  *  down — so a queued-but-unsent event would simply be lost. True if it was acked. */

@@ -38,6 +38,11 @@ bool voice_start(const char *serial, const char *gateway, const char *user_token
 /** True while a session is connected — the demo loops stand aside for a real one. */
 bool voice_active(void);
 
+/** Drive mode: true once the Buddy has stopped for a direction and left it the speaker.
+ *  It goes on by itself when nav_voice_speaking() turns false. Only in a build with
+ *  CONFIG_BUDDY_NAV_TALK. */
+bool voice_parked(void);
+
 /** Settle the face, or wake it.
  *
  * What a child's "bye bye" turns into: the Buddy wears `asleep` and stays that way

@@ -104,9 +104,9 @@ void audio_speaker_enable(bool on)
     gpio_set_level(PIN_SPK_SD, on ? 1 : 0);
 }
 
-bool audio_start(void)
+bool audio_start_speaker(void)
 {
-    if (s_tx && s_rx) return true;
+    if (s_tx) return true;
 
     /* Before the bus: a floating SD_MODE is neither on nor off, and the amplifier
      * decides for itself. Driven low here and raised by audio_speaker_enable(). */
@@ -125,12 +125,7 @@ bool audio_start(void)
      * cushion after a real underrun. */
     cfg.dma_desc_num = 6;
     cfg.dma_frame_num = AUDIO_SAMPLE_RATE / 50;
-    /* Two clock pairs, so two controllers: I2S0 plays and I2S1 listens, each driving
-     * its own BCLK and WS. The RX side gets the defaults — its buffers only have to
-     * outlast one 20 ms read, not a late network packet. */
     if (i2s_new_channel(&cfg, &s_tx, NULL) != ESP_OK) { ESP_LOGE(TAG, "no I2S tx channel"); return false; }
-    i2s_chan_config_t rx_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
-    if (i2s_new_channel(&rx_cfg, NULL, &s_rx) != ESP_OK) { ESP_LOGE(TAG, "no I2S rx channel"); return false; }
 
     /* Speaker: 32-bit mono, on the left slot — the half SD_MODE driven high selects. */
     i2s_std_config_t tx_std = {
@@ -141,6 +136,27 @@ bool audio_start(void)
     };
     tx_std.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx, &tx_std));
+    ESP_ERROR_CHECK(i2s_channel_enable(s_tx));
+
+    s_vol = s_vol_saved = volume_restore();
+    volume_apply(s_vol);
+
+    ESP_LOGI(TAG, "I2S0 speaker %d/%d/%d, %d Hz, volume %d%%%s",
+             SPK_BCLK, SPK_WS, SPK_DIN, AUDIO_SAMPLE_RATE, s_vol,
+             s_vol == CONFIG_BUDDY_SPEAKER_VOLUME ? "" : " (kept from last time)");
+    return true;
+}
+
+bool audio_start(void)
+{
+    if (!audio_start_speaker()) return false;
+    if (s_rx) return true;
+
+    /* Two clock pairs, so two controllers: I2S0 plays and I2S1 listens, each driving
+     * its own BCLK and WS. The RX side gets the defaults — its buffers only have to
+     * outlast one 20 ms read, not a late network packet. */
+    i2s_chan_config_t rx_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+    if (i2s_new_channel(&rx_cfg, NULL, &s_rx) != ESP_OK) { ESP_LOGE(TAG, "no I2S rx channel"); return false; }
 
     /* Microphone: both halves captured, see s_mic_slot. Asking the INMP441 for 16 bits
      * gets silence or noise depending on the day; the samples are narrowed in
@@ -154,15 +170,9 @@ bool audio_start(void)
     rx_std.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_rx, &rx_std));
 
-    ESP_ERROR_CHECK(i2s_channel_enable(s_tx));
     ESP_ERROR_CHECK(i2s_channel_enable(s_rx));
 
-    s_vol = s_vol_saved = volume_restore();
-    volume_apply(s_vol);
-
-    ESP_LOGI(TAG, "I2S0 speaker %d/%d/%d, I2S1 mic %d/%d/%d, %d Hz, volume %d%%%s",
-             SPK_BCLK, SPK_WS, SPK_DIN, MIC_BCLK, MIC_WS, MIC_SD, AUDIO_SAMPLE_RATE, s_vol,
-             s_vol == CONFIG_BUDDY_SPEAKER_VOLUME ? "" : " (kept from last time)");
+    ESP_LOGI(TAG, "I2S1 mic %d/%d/%d", MIC_BCLK, MIC_WS, MIC_SD);
     return true;
 }
 

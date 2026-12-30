@@ -108,6 +108,8 @@ int main(int argc, char **argv)
     nav_init(&s_nav, 60000);
     nav_ui_create(scr);
     shot("01_waiting");
+    nav_ui_talk(true, 0);
+    shot("01_waiting_ready");
     nav_link(&s_nav, true, 0);
     shot("02_connected");
     nav_feed(&s_nav, (const uint8_t[]){ 0xab, 0, 5, 0xfe, 0xca, 0, 0, 1 }, 8);
@@ -117,6 +119,9 @@ int main(int argc, char **argv)
     shot("04_turn");
     route("80 m", "14 min", "5 km", "10:45, 28 Dec", "Rẽ phải vào Đường Nguyễn Thị Minh Khai", true);
     shot("05_near");
+    nav_ui_talk(true, 0x00e676);
+    shot("05_near_listening");
+    nav_ui_talk(true, 0);
     route("1.5 km", "1 hr 14 min", "125 km", "10:45 PM", "Xa lộ Hà Nội / Võ Nguyên Giáp hướng về Cao tốc TP.HCM - Long Thành - Dầu Giây", true);
     shot("06_long");
     route("Sắp đến nơi", "1 phút", "50 m", "10:45", "Trường Đại học Bách khoa", true);

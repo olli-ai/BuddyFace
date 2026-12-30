@@ -12,6 +12,10 @@
 #include "lipsync.h"
 #endif
 #include "status.h"
+#if CONFIG_BUDDY_NAV_TALK
+#include "nav_ble.h"
+#include "nav_voice.h"
+#endif
 #include "generated/voice_upsampler.h"
 #include "esp_websocket_client.h"
 #include "esp_opus_enc.h"
@@ -39,6 +43,9 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#if CONFIG_BUDDY_NAV_TALK
+#include "esp_coexist.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -49,6 +56,22 @@
 #include <string.h>
 
 static const char *TAG = "voice";
+
+/* Drive mode: the directions have the screen, half the radio, and the speaker first. */
+#if CONFIG_BUDDY_NAV_TALK
+static inline bool driving(void) { return nav_ble_driving(); }
+static inline bool directions_speaking(void) { return nav_voice_speaking(); }
+#else
+static inline bool driving(void) { return false; }
+static inline bool directions_speaking(void) { return false; }
+#endif
+
+/* After s_connected is cleared: nav_voice.c looks at that once its phrase is out, so one
+ * of the two always switches the amplifier off. */
+static void amp_off(void)
+{
+    if (!directions_speaking()) audio_speaker_enable(false);
+}
 
 /* The mouth, whichever screen owns it. The face classifier answers with a sprite to
  * draw and the view takes it — only the mouth, so the eyes and brows go on blinking
@@ -209,7 +232,13 @@ static int s_hold_n;
 static volatile uint16_t s_gen;
 static volatile bool s_want_interrupt;   /* barge-in, sent by send_task */
 
-#define OPEN_TIMEOUT_MS  12000           /* a socket that has not opened by now will not */
+/* A socket that has not opened by now will not. Beside Bluetooth the radio is shared, and
+ * the same handshake takes longer. */
+#define OPEN_TIMEOUT_MS  (driving() ? 20000 : 12000)
+/* How long a packet may wait for room in the socket. The client takes running out of it
+ * for a dead connection and drops it. Beside Bluetooth 200 ms runs out within the first
+ * second and 3 s within half a minute; the packets lost behind a wait are the queue's. */
+#define SEND_WAIT        pdMS_TO_TICKS(driving() ? 8000 : 200)
 /* Above this a mic frame counts as the child talking, for the idle timer only. The
  * INMP441's floor measured -40 to -49 dBFS in a quiet room; speech at arm's length
  * sits near -25. */
@@ -252,7 +281,8 @@ static volatile bool s_speaking;
  * first attempt at this pushed the deadline forward on every frame the playback task
  * wrote, which omni keeps supplying all session long -- so the microphone never
  * reopened and the kit sat in `listening` for good. A deadline that is computed from
- * a queue depth cannot do that: JB_DEPTH bounds it at 780 ms, and nothing extends it. */
+ * a queue depth cannot do that: JB_DEPTH bounds it at 780 ms (when driving, what is held
+ * back for a direction makes it longer, but still bounded), and nothing extends it. */
 #define SPEAKER_DRAIN_MS  140            /* the 120 ms of I2S descriptors, with margin */
 #define PKT_MS             20            /* one Opus packet, as JB_DEPTH's 640 ms says */
 static volatile uint32_t s_speaker_until_ms;
@@ -267,12 +297,44 @@ static void speaker_tail_begin(void)
 /** True while the speaker is still producing sound, including what is queued. */
 static inline bool speaker_busy(void)
 {
-    if (s_speaking) return true;
+    if (s_speaking || directions_speaking()) return true;
     uint32_t until = s_speaker_until_ms;
     return until && (int32_t)(now_ms() - until) < 0;
 }
 
 static volatile uint32_t s_shed_silence, s_shed_old, s_underruns, s_late;
+
+#if CONFIG_BUDDY_NAV_TALK
+/* One speaker, two voices. When a direction is due the Buddy stops at its next pause for
+ * breath, or after PARK_WAIT_MS without one, and says the rest once the direction is out:
+ * two halves of a sentence with a turn in between can be followed, a sentence with a hole
+ * in it cannot. What omni sends meanwhile waits in s_down, which is that much deeper in
+ * drive mode. */
+#define PARK_DEPTH   300                 /* 6 s: longer than any phrase */
+#define PARK_WAIT_MS 1200
+#define PARK_QUIET   300                 /* rms; between two words */
+static volatile bool s_parked;
+
+bool voice_parked(void) { return s_parked; }
+
+/* Between two packets, in the task that plays them: the only place the Buddy can stop. */
+static void park_for_directions(bool quiet)
+{
+    static bool waiting;
+    static uint32_t since_ms;            /* when the direction came due */
+    if (!directions_speaking()) { waiting = false; return; }
+    if (!waiting) { waiting = true; since_ms = now_ms(); }
+    if (!quiet && now_ms() - since_ms < PARK_WAIT_MS) return;
+    s_parked = true;
+    while (directions_speaking()) vTaskDelay(pdMS_TO_TICKS(10));
+    s_parked = false;
+    waiting = false;
+    /* omni may have finished meanwhile, but this kit has not. */
+    if (!s_speaking) speaker_tail_begin();
+}
+#else
+static inline void park_for_directions(bool quiet) { (void)quiet; }
+#endif
 
 #if CONFIG_BUDDY_SCREEN_FACE
 /* Expressions, held until the audio they belong to is actually being heard.
@@ -386,7 +448,7 @@ static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *data)
          * no face vocabulary in the model's prompt, and the Buddy talks with the one
          * expression its design gives the state. Sent on every connect because a
          * reconnect is a new session to omni, which remembers nothing. */
-        {
+        if (!driving()) {
             char ad[384];   /* the whole vocabulary, with room to spare */
             size_t n = face_expressions_advertise(ad, sizeof ad);
             if (n && esp_websocket_client_send_text(s_ws, ad, n, pdMS_TO_TICKS(200)) > 0)
@@ -400,7 +462,7 @@ static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_connected = false;
         s_speaking = false;
         s_flushing = false;
-        audio_speaker_enable(false);
+        amp_off();
 #if CONFIG_BUDDY_WAKE_WORD
         if (s_phase != PHASE_IDLE) status_set(STATUS_CONNECTING);
 #else
@@ -619,6 +681,17 @@ static void btn_init(void)
 
 static void session_end(const char *why);
 
+/* Whose turn it is at the radio while a conversation is open beside Bluetooth. Shared
+ * evenly, the socket stalls for seconds; with Wi-Fi first the phone still holds on. */
+static void radio_favours_wifi(bool on)
+{
+#if CONFIG_BUDDY_NAV_TALK
+    if (driving()) esp_coex_preference_set(on ? ESP_COEX_PREFER_WIFI : ESP_COEX_PREFER_BALANCE);
+#else
+    (void)on;
+#endif
+}
+
 /* The wake word, heard mid-conversation. While the Buddy talks it means "stop, I
  * want to say something": omni is told to stop, what is queued here is thrown
  * away, and the mic is live again at once rather than when omni's status arrives.
@@ -652,8 +725,10 @@ static void session_begin(uint32_t now)
     s_gen++;
     /* Modem sleep makes the access point hold downlink traffic until each DTIM
      * beacon, so omni's steady 20 ms packets arrive in 100-300 ms clumps. Off for
-     * the length of a conversation, back on when it ends. */
-    esp_wifi_set_ps(WIFI_PS_NONE);
+     * the length of a conversation, back on when it ends. Not beside Bluetooth, which
+     * gets its turns at the radio while Wi-Fi sleeps: the driver aborts. */
+    if (!driving()) esp_wifi_set_ps(WIFI_PS_NONE);
+    radio_favours_wifi(true);
     if (esp_websocket_client_start(s_ws) != ESP_OK) session_end("could not start");
 }
 
@@ -670,8 +745,9 @@ static void session_end(const char *why)
     s_flushing = false;
     xQueueReset(s_down);
     mouth_stop();                        /* the mouth shuts with the speaker */
-    audio_speaker_enable(false);
+    amp_off();
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    radio_favours_wifi(false);
     /* Not s_wn->clean(): in ESP-SR 2.1.2 it faults inside WakeNet9's quantised model
      * (dl_convq_queue_bzero on a NULL queue), found when the first conversation
      * ended. WakeNet runs throughout a conversation now, so there is nothing stale
@@ -1087,7 +1163,7 @@ static void send_task(void *arg)
 #if CONFIG_BUDDY_WAKE_WORD
         if (s_want_interrupt && s_connected) {
             static const char msg[] = "{\"type\":\"interrupt\"}";
-            esp_websocket_client_send_text(s_ws, msg, sizeof(msg) - 1, pdMS_TO_TICKS(200));
+            esp_websocket_client_send_text(s_ws, msg, sizeof(msg) - 1, SEND_WAIT);
             s_want_interrupt = false;
         }
         if (s_phase == PHASE_IDLE) { s_hold_n = 0; continue; }
@@ -1098,15 +1174,15 @@ static void send_task(void *arg)
         }
         if (s_hold_n) {
             int flushed = 0;
-            for (int i = 0; i < s_hold_n; i++)
+            for (int i = 0; i < s_hold_n && s_connected; i++)
                 if (esp_websocket_client_send_bin(s_ws, (const char *)s_hold[i].data, s_hold[i].len,
-                                                  pdMS_TO_TICKS(200)) > 0) flushed++;
+                                                  SEND_WAIT) > 0) flushed++;
             ESP_LOGI(TAG, "sent %d of %d packets held while connecting", flushed, s_hold_n);
             s_hold_n = 0;
         }
 #endif
         if (!s_connected) continue;
-        if (esp_websocket_client_send_bin(s_ws, (const char *)p.data, p.len, pdMS_TO_TICKS(200)) > 0)
+        if (esp_websocket_client_send_bin(s_ws, (const char *)p.data, p.len, SEND_WAIT) > 0)
             s_sent++;
 #if CONFIG_BUDDY_VOICE_TAP
         /* The exact bytes omni was sent, while it is the child's turn. Printed here,
@@ -1137,7 +1213,10 @@ static void down_task(void *arg)
          * one packet in hand means the next hiccup underruns straight away, and the
          * Buddy stutters instead of pausing once. */
         if (refill) {
-            while (uxQueueMessagesWaiting(s_down) < JB_PREFILL) vTaskDelay(pdMS_TO_TICKS(10));
+            while (uxQueueMessagesWaiting(s_down) < JB_PREFILL) {
+                park_for_directions(true);
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
             refill = false;
         }
         if (xQueueReceive(s_down, &p, 0) != pdTRUE) {
@@ -1174,6 +1253,9 @@ static void down_task(void *arg)
         if (sp) mouth_feed(pcm, ns);
         was_speaking = sp;
         audio_write(pcm, ns);
+#if CONFIG_BUDDY_NAV_TALK
+        if (directions_speaking()) park_for_directions(!ns || frame_rms(pcm, ns) < PARK_QUIET);
+#endif
 #if CONFIG_BUDDY_SCREEN_FACE
         /* This frame is now the speaker's problem, so it counts as heard. Then wear
          * anything the child has reached — more than one, if a short tag ran past. */
@@ -1257,7 +1339,12 @@ bool voice_start(const char *serial, const char *gateway, const char *user_token
     };
     if (esp_opus_dec_open(&dc, sizeof(dc), &s_dec) != ESP_AUDIO_ERR_OK) { ESP_LOGE(TAG, "opus decoder"); return false; }
 
-    s_down = xQueueCreateWithCaps(JB_DEPTH, sizeof(pkt_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#if CONFIG_BUDDY_NAV_TALK
+    const int depth = driving() ? JB_DEPTH + PARK_DEPTH : JB_DEPTH;
+#else
+    const int depth = JB_DEPTH;
+#endif
+    s_down = xQueueCreateWithCaps(depth, sizeof(pkt_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_pcmq = xQueueCreateWithCaps(UPQ_DEPTH, sizeof(pcm_frame_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
     /* The token alone is over a kilobyte, and it rides in the query string because a
@@ -1272,6 +1359,9 @@ bool voice_start(const char *serial, const char *gateway, const char *user_token
          * buffer cannot even hold the request this client sends. */
         .buffer_size = 4096,
         .task_stack = 8192,
+        /* Beside Bluetooth the largest internal block left is under 8 KB, and TLS and Wi-Fi
+         * want what there is. Without a car in it, everything stays where it was measured. */
+        .memory_caps = driving() ? MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT : 0,
         .reconnect_timeout_ms = 5000,
         .network_timeout_ms = 10000,
 #if CONFIG_BUDDY_WAKE_WORD

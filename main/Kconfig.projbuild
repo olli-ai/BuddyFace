@@ -615,8 +615,29 @@ config BUDDY_NAV
         the next turn, the distance and the street, sent over Bluetooth by the Buddy
         Nav phone app, which reads them off Google Maps. docs/navigation.md is the guide.
 
-        That boot runs nothing else: no face, no Wi-Fi, no voice, no sleep. Switching
-        the kit off and on again brings the Buddy back.
+        That boot runs nothing else: no face, no Wi-Fi, no conversation, no sleep.
+        Switching the kit off and on again brings the Buddy back.
+
+config BUDDY_NAV_SPEAK
+    bool "Drive mode: say the turns and warnings aloud (Vietnamese)"
+    depends on BUDDY_NAV
+    default y
+    help
+        Short phrases such as "Còn ba trăm mét, rẽ trái" from the speaker, at the
+        volume the kit is set to. They are recordings in the firmware (315 KB,
+        tools/bake_nav_voice.py), so no Internet is used, and street names are not
+        said. main/nav_say.c has the rules for what is said when.
+
+config BUDDY_NAV_TALK
+    bool "Drive mode: talk to the Buddy as well"
+    depends on BUDDY_NAV_SPEAK && BUDDY_NET && BUDDY_VOICE && BUDDY_WAKE_WORD && IDF_TARGET_ESP32S3
+    default y
+    help
+        Joins the network the kit was set up on, if it is in range, and then the wake
+        word or a short press of BTN2 opens a conversation as it does outside drive
+        mode. In a car that network is the phone's hotspot. Bluetooth and Wi-Fi share
+        one radio, so this costs memory and a little of both. Without the network the
+        directions work as before.
 
 config BUDDY_NAV_LOST_S
     int "Drive mode: how long a lost phone holds the trip open (s)"

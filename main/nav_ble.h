@@ -15,6 +15,9 @@ bool nav_ble_wanted(void);
 /** Call from the main loop in either mode: BTN2 held for 3 s restarts into the other. */
 void nav_ble_poll_button(void);
 
+/** True for the whole of a drive mode boot. Any task. */
+bool nav_ble_driving(void);
+
 /** Build the screen and start Bluetooth. Never together with buddy_ble (setup), which
  *  owns the same NimBLE host. */
 void nav_ble_start(lv_obj_t *scr);

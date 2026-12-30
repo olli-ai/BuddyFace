@@ -918,9 +918,8 @@ void net_boot_reset_check(void)
 
 /* ------------------------------------------------------------------- main */
 
-static void net_task(void *arg)
+static void wifi_up(void)
 {
-    (void)arg;
     s_events = xEventGroupCreate();
 
     ESP_ERROR_CHECK(esp_netif_init());
@@ -935,6 +934,57 @@ static void net_task(void *arg)
     ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi, NULL, NULL));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
+}
+
+#if CONFIG_BUDDY_NAV_TALK
+/* Bluetooth carries the directions over the same radio, and a search for a network that is
+ * not there takes it away for a second or two. Hence a pause after each failure, where
+ * net_task's kit goes straight back to searching. */
+#define DRIVE_TRY_MS   10000
+#define DRIVE_PAUSE_MS 15000
+
+static void drive_task(void *arg)
+{
+    (void)arg;
+    if (!prov_load()) {
+        ESP_LOGW(TAG, "not set up: directions only, no conversation");
+        vTaskDelete(NULL);
+    }
+    const prov_t *p = prov();
+    s_autoreconnect = false;             /* the loop below does it */
+    wifi_up();
+    wifi_config_t wc = { 0 };
+    memcpy(wc.sta.ssid, p->ssid, strnlen(p->ssid, sizeof(wc.sta.ssid)));
+    memcpy(wc.sta.password, p->password, strnlen(p->password, sizeof(wc.sta.password)));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
+    bool talking = false;
+    for (;;) {
+        if (xEventGroupGetBits(s_events) & GOT_IP) { vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
+        esp_wifi_connect();
+        if (!(xEventGroupWaitBits(s_events, GOT_IP, pdFALSE, pdTRUE, pdMS_TO_TICKS(DRIVE_TRY_MS)) & GOT_IP)) {
+            esp_wifi_disconnect();
+            vTaskDelay(pdMS_TO_TICKS(DRIVE_PAUSE_MS));
+            continue;
+        }
+        if (talking) continue;
+        talking = true;                  /* once, whether it works or not */
+        if (!audio_start() || !voice_start(prov_serial(), p->gateway, p->user_jwt))
+            ESP_LOGE(TAG, "drive mode without a conversation");
+        mem_report("drive mode, ready to talk");
+    }
+}
+
+void net_start_for_drive(void)
+{
+    if (xTaskCreate(drive_task, "net", 6144, NULL, 3, NULL) != pdPASS)
+        ESP_LOGE(TAG, "no memory for Wi-Fi");
+}
+#endif
+
+static void net_task(void *arg)
+{
+    (void)arg;
+    wifi_up();
 
     if (!prov_load()) {
         run_setup();                     /* returns on Wi-Fi, with prov() filled in */

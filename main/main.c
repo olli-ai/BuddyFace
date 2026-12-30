@@ -336,8 +336,8 @@ void app_main(void)
     lv_obj_t *scr = lv_display_get_screen_active(disp);
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
 #if CONFIG_BUDDY_NAV
-    /* Drive mode is the whole boot: no face, no Wi-Fi, no voice and no idle timer, so
-     * Bluetooth has the memory they would have used and nothing covers the directions. */
+    /* Drive mode is the whole boot: no face, no broker and no idle timer, so Bluetooth has
+     * the memory they would have used and nothing covers the directions. */
     if (nav) {
         nav_ble_start(scr);
         goto run;

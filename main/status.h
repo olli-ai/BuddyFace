@@ -25,3 +25,4 @@ void status_create(lv_obj_t *scr);
 
 /** Any task. */
 void status_set(status_t s);
+status_t status_get(void);
